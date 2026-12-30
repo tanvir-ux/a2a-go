@@ -17,6 +17,8 @@ package a2asrv
 import (
 	"context"
 	"iter"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -115,10 +117,24 @@ type CallInterceptor interface {
 }
 
 // NewTaskStoreAuthenticator returns a taskstore.Authenticator which uses the CallContext to get the user name.
+// If the CallContext has a tenant, the returned owner key includes both the tenant and the user name.
 func NewTaskStoreAuthenticator() taskstore.Authenticator {
 	return func(ctx context.Context) (string, error) {
 		if callCtx, ok := CallContextFrom(ctx); ok {
-			return callCtx.User.Name, nil
+			name := callCtx.User.Name
+			if name == "" {
+				return "", nil
+			}
+			if tenant := callCtx.Tenant(); tenant != "" {
+				// The length prefix makes the tenant/user boundary unambiguous.
+				return "tenant:" + strconv.Itoa(len(tenant)) + ":" + tenant + ":" + name, nil
+			}
+			// Preserve ordinary user names when there is no tenant, while keeping
+			// them distinct from tenant-scoped keys.
+			if strings.HasPrefix(name, "tenant:") || strings.HasPrefix(name, "user:") {
+				return "user:" + name, nil
+			}
+			return name, nil
 		}
 		return "", a2a.ErrUnauthenticated
 	}
